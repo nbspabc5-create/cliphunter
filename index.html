@@ -1,0 +1,163 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipHunter AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:18px;background:#101114;color:#eee;font:15px Arial}
+main{max-width:700px;margin:auto}
+.panel{background:#1b1c22;border:1px solid #383941;border-radius:16px;padding:17px;margin-top:16px}
+label{display:block;margin:14px 0 7px;font-weight:bold}
+input,textarea{width:100%;padding:12px;background:#111217;color:white;border:1px solid #444;border-radius:9px}
+button,.download{display:block;width:100%;padding:15px;margin-top:14px;border:0;border-radius:10px;background:#a78bfa;color:#171321;font-weight:bold;text-align:center;text-decoration:none}
+button:disabled{opacity:.5}
+#status{margin-top:14px;white-space:pre-wrap}
+progress{width:100%;margin-top:12px}
+.clip{padding:10px 0;border-bottom:1px solid #444}
+small{color:#aaa}
+</style>
+</head>
+<body>
+<main>
+<h1>🎬 ClipHunter AI</h1>
+<p>Поиск хайлайтов, анализ звука и автоматическая нарезка.</p>
+
+<section class="panel">
+<label>Gemini API Key</label>
+<input id="key" type="password" placeholder="Вставь API-ключ">
+
+<label>Видео</label>
+<input id="video" type="file" accept="video/*">
+
+<label>Что искать?</label>
+<textarea id="prompt" rows="4">Найди смешные ситуации, неожиданные события, эмоциональные реакции, крики, фейлы и яркие моменты. Учитывай изображение, речь, звук и контекст. Отмечай мат.</textarea>
+
+<label>Количество клипов</label>
+<input id="count" type="number" value="10" min="1" max="30">
+
+<label>Длительность каждого клипа (секунд)</label>
+<input id="length" type="number" value="20" min="1" max="180">
+
+<button id="go">НАЙТИ ХАЙЛАЙТЫ И СОБРАТЬ MP4</button>
+
+<progress id="progress" max="100" value="0"></progress>
+<div id="status">Ожидаю видео.</div>
+</section>
+
+<section class="panel" id="results" hidden>
+<h3>Найденные моменты</h3>
+<div id="clips"></div>
+<a id="download" class="download" hidden>СКАЧАТЬ MP4</a>
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+let timer;
+
+$("go").onclick=async()=>{
+ clearInterval(timer);
+
+ const file=$("video").files[0];
+ const key=$("key").value.trim();
+ const prompt=$("prompt").value.trim();
+ const count=Number($("count").value);
+ const length=Number($("length").value);
+
+ if(!file||!key||!prompt){
+  $("status").textContent="Заполни ключ, выбери видео и напиши запрос.";
+  return;
+ }
+
+ if(!Number.isInteger(count)||count<1||count>30||
+    !Number.isFinite(length)||length<1||length>180){
+  $("status").textContent="Проверь количество и длительность.";
+  return;
+ }
+
+ $("go").disabled=true;
+ $("results").hidden=true;
+ $("progress").value=1;
+ $("status").textContent="Загружаю видео...";
+
+ try{
+  const form=new FormData();
+  form.append("video",file);
+  form.append("api_key",key);
+  form.append("prompt",prompt);
+  form.append("count",count);
+  form.append("clip_length",length);
+
+  const response=await fetch("/api/analyze",{
+   method:"POST",
+   body:form
+  });
+
+  const data=await response.json();
+
+  if(!response.ok)throw new Error(data.detail||"Ошибка загрузки");
+
+  $("status").textContent="ИИ анализирует видео и звук...";
+  timer=setInterval(()=>poll(data.job_id),2500);
+
+ }catch(e){
+  $("status").textContent="Ошибка: "+e.message;
+  $("go").disabled=false;
+ }
+};
+
+async function poll(id){
+ try{
+  const response=await fetch("/api/status/"+id);
+  const data=await response.json();
+
+  if(!response.ok)throw new Error(data.detail||"Ошибка");
+
+  $("status").textContent=data.message;
+  $("progress").value=data.percent||0;
+
+  if(data.status==="done"){
+   clearInterval(timer);
+   $("go").disabled=false;
+   $("results").hidden=false;
+   $("clips").innerHTML="";
+
+   data.clips.forEach((c,i)=>{
+    const el=document.createElement("div");
+    el.className="clip";
+
+    const b=document.createElement("b");
+    b.textContent=`${i+1}. ${c.start}–${c.end} сек. (${c.duration} сек.)`;
+
+    const p=document.createElement("p");
+    p.textContent=c.reason;
+
+    const s=document.createElement("small");
+    s.textContent="Речь/звук: "+c.speech;
+
+    el.append(b,p,s);
+    $("clips").append(el);
+   });
+
+   $("download").href=data.download;
+   $("download").hidden=false;
+  }
+
+  if(data.status==="error"){
+   clearInterval(timer);
+   $("go").disabled=false;
+   $("status").textContent="Ошибка: "+data.message;
+  }
+
+ }catch(e){
+  clearInterval(timer);
+  $("go").disabled=false;
+  $("status").textContent="Ошибка: "+e.message;
+ }
+}
+</script>
+</main>
+</body>
+</html>
